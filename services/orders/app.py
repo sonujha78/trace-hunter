@@ -12,7 +12,7 @@ from psycopg2.pool import SimpleConnectionPool
 
 app = FastAPI(title="orders")
 log = logging.getLogger("orders")
-logging.basicConfig(level=logging.INFO)
+logging.getLogger().setLevel(logging.INFO)
 
 DB_DSN = os.getenv("DB_DSN", "host=postgres dbname=shop user=shop password=shop")
 POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))

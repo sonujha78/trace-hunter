@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 
 app = FastAPI(title="gateway")
 log = logging.getLogger("gateway")
-logging.basicConfig(level=logging.INFO)
+logging.getLogger().setLevel(logging.INFO)
 
 ORDERS_URL = os.getenv("ORDERS_URL", "http://orders:8000")
 UPSTREAM_TIMEOUT_S = float(os.getenv("UPSTREAM_TIMEOUT_S", "5"))

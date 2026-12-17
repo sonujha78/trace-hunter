@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException
 
 app = FastAPI(title="payments")
 log = logging.getLogger("payments")
-logging.basicConfig(level=logging.INFO)
+logging.getLogger().setLevel(logging.INFO)
 
 BASE_LATENCY_MS = int(os.getenv("PAYMENT_LATENCY_MS", "50"))
 FAIL_RATE = float(os.getenv("PAYMENT_FAIL_RATE", "0"))
