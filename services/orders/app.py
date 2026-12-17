@@ -8,7 +8,10 @@ import psycopg2
 import redis
 import requests
 from fastapi import FastAPI, HTTPException
+from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
 from psycopg2.pool import SimpleConnectionPool
+
+Psycopg2Instrumentor().instrument(skip_dep_check=True)
 
 app = FastAPI(title="orders")
 log = logging.getLogger("orders")

@@ -5,3 +5,4 @@ redis==5.2.1
 requests==2.32.3
 opentelemetry-distro==0.49b2
 opentelemetry-exporter-otlp==1.28.2
+opentelemetry-instrumentation-psycopg2==0.49b2
