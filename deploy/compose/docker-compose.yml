@@ -28,11 +28,11 @@ services:
       OTEL_SERVICE_NAME: orders
       DB_DSN: host=postgres dbname=shop user=shop password=shop
       REDIS_HOST: redis
-      PAYMENTS_URL: http://payments:8000
+      PAYMENTS_URL: http://toxiproxy:8001
       DB_POOL_SIZE: "10"
       N_PLUS_ONE: "${N_PLUS_ONE:-false}"
-      PAYMENT_TIMEOUT_S: "2"
-      PAYMENT_RETRIES: "0"
+      PAYMENT_TIMEOUT_S: "${PAYMENT_TIMEOUT_S:-2}"
+      PAYMENT_RETRIES: "${PAYMENT_RETRIES:-0}"
     depends_on:
       - postgres
       - redis
@@ -101,3 +101,13 @@ services:
       - prometheus
       - loki
       - tempo
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ../toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "8474:8474"
+    depends_on:
+      - payments
