@@ -30,7 +30,7 @@ services:
       REDIS_HOST: redis
       PAYMENTS_URL: http://payments:8000
       DB_POOL_SIZE: "10"
-      N_PLUS_ONE: "false"
+      N_PLUS_ONE: "${N_PLUS_ONE:-false}"
       PAYMENT_TIMEOUT_S: "2"
       PAYMENT_RETRIES: "0"
     depends_on:
