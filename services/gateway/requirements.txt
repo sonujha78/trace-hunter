@@ -1,0 +1,5 @@
+fastapi==0.115.6
+uvicorn==0.34.0
+requests==2.32.3
+opentelemetry-distro==0.49b2
+opentelemetry-exporter-otlp==1.28.2
