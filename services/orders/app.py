@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import random
 import time
 from contextlib import contextmanager
 
@@ -24,6 +25,11 @@ PAYMENTS_URL = os.getenv("PAYMENTS_URL", "http://payments:8000")
 PAYMENT_TIMEOUT_S = float(os.getenv("PAYMENT_TIMEOUT_S", "2"))
 PAYMENT_RETRIES = int(os.getenv("PAYMENT_RETRIES", "0"))
 N_PLUS_ONE = os.getenv("N_PLUS_ONE", "false").lower() == "true"
+
+RETRY_BACKOFF_S = float(os.getenv("RETRY_BACKOFF_S", "0.1"))
+BREAKER_THRESHOLD = int(os.getenv("BREAKER_THRESHOLD", "5"))
+BREAKER_COOLDOWN_S = float(os.getenv("BREAKER_COOLDOWN_S", "10"))
+breaker = {"failures": 0, "opened_at": 0.0}
 
 pool = None
 cache = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
@@ -113,11 +119,23 @@ def get_order(order_id: int):
     return order
 
 
+def breaker_open() -> bool:
+    if breaker["failures"] < BREAKER_THRESHOLD:
+        return False
+    if time.time() - breaker["opened_at"] >= BREAKER_COOLDOWN_S:
+        breaker["failures"] = BREAKER_THRESHOLD - 1  # half-open: allow one trial
+        return False
+    return True
+
+
 @app.post("/orders")
 def create_order(customer_id: int, amount: float):
     with db() as conn, conn.cursor() as cur:
         cur.execute("INSERT INTO orders (customer_id, status) VALUES (%s, 'pending') RETURNING id", (customer_id,))
         order_id = cur.fetchone()[0]
+    if breaker_open():
+        log.error("circuit open, failing fast order_id=%s", order_id)
+        raise HTTPException(status_code=503, detail="payments unavailable (circuit open)")
     last_err = None
     for attempt in range(PAYMENT_RETRIES + 1):
         try:
@@ -129,9 +147,15 @@ def create_order(customer_id: int, amount: float):
             r.raise_for_status()
             with db() as conn, conn.cursor() as cur:
                 cur.execute("UPDATE orders SET status = 'paid' WHERE id = %s", (order_id,))
+            breaker["failures"] = 0
             return {"order_id": order_id, "status": "paid"}
         except requests.RequestException as e:
             last_err = e
             log.warning("payment attempt %s failed order_id=%s err=%s", attempt, order_id, e)
+            if attempt < PAYMENT_RETRIES:
+                time.sleep(RETRY_BACKOFF_S * (2 ** attempt) * (0.5 + random.random()))
+    breaker["failures"] += 1
+    if breaker["failures"] >= BREAKER_THRESHOLD:
+        breaker["opened_at"] = time.time()
     log.error("payment failed order_id=%s", order_id)
     raise HTTPException(status_code=502, detail=f"payment failed: {last_err}")
