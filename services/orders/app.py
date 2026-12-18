@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import threading
 import random
 import time
 from contextlib import contextmanager
@@ -9,8 +10,10 @@ import psycopg2
 import redis
 import requests
 from fastapi import FastAPI, HTTPException
+from opentelemetry import metrics
+from opentelemetry.metrics import Observation
 from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
-from psycopg2.pool import SimpleConnectionPool
+from psycopg2.pool import ThreadedConnectionPool
 
 Psycopg2Instrumentor().instrument(skip_dep_check=True)
 
@@ -20,6 +23,7 @@ logging.getLogger().setLevel(logging.INFO)
 
 DB_DSN = os.getenv("DB_DSN", "host=postgres dbname=shop user=shop password=shop")
 POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "10"))
+DB_HOLD_MS = int(os.getenv("DB_HOLD_MS", "0"))
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 PAYMENTS_URL = os.getenv("PAYMENTS_URL", "http://payments:8000")
 PAYMENT_TIMEOUT_S = float(os.getenv("PAYMENT_TIMEOUT_S", "2"))
@@ -31,13 +35,29 @@ BREAKER_THRESHOLD = int(os.getenv("BREAKER_THRESHOLD", "5"))
 BREAKER_COOLDOWN_S = float(os.getenv("BREAKER_COOLDOWN_S", "10"))
 breaker = {"failures": 0, "opened_at": 0.0}
 
+ACQUIRE_TIMEOUT_S = float(os.getenv("DB_ACQUIRE_TIMEOUT_S", "0"))
+slots = threading.BoundedSemaphore(POOL_SIZE)
+in_use = {"n": 0}
+meter = metrics.get_meter("orders")
+meter.create_observable_gauge(
+    "db_pool_in_use", callbacks=[lambda options: [Observation(in_use["n"])]]
+)
+meter.create_observable_gauge(
+    "db_pool_size", callbacks=[lambda options: [Observation(POOL_SIZE)]]
+)
+
 pool = None
 cache = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
 
 
 @contextmanager
 def db():
+    queued = ACQUIRE_TIMEOUT_S > 0
+    if queued and not slots.acquire(timeout=ACQUIRE_TIMEOUT_S):
+        log.error("db pool busy, waited %ss", ACQUIRE_TIMEOUT_S)
+        raise HTTPException(status_code=503, detail="database busy")
     conn = pool.getconn()
+    in_use["n"] += 1
     try:
         yield conn
         conn.commit()
@@ -46,6 +66,9 @@ def db():
         raise
     finally:
         pool.putconn(conn)
+        in_use["n"] -= 1
+        if queued:
+            slots.release()
 
 
 @app.on_event("startup")
@@ -53,7 +76,7 @@ def startup():
     global pool
     for attempt in range(30):
         try:
-            pool = SimpleConnectionPool(1, POOL_SIZE, DB_DSN)
+            pool = ThreadedConnectionPool(1, POOL_SIZE, DB_DSN)
             break
         except psycopg2.OperationalError:
             log.warning("postgres not ready, retry %s", attempt)
@@ -90,7 +113,10 @@ def healthz():
 def list_orders(limit: int = 50):
     with db() as conn, conn.cursor() as cur:
         cur.execute("SELECT id, customer_id, status FROM orders ORDER BY id LIMIT %s", (limit,))
-        orders = [{"id": r[0], "customer_id": r[1], "status": r[2], "items": []} for r in cur.fetchall()]
+        rows = cur.fetchall()
+        if DB_HOLD_MS:
+            cur.execute("SELECT pg_sleep(%s)", (DB_HOLD_MS / 1000,))
+        orders = [{"id": r[0], "customer_id": r[1], "status": r[2], "items": []} for r in rows]
         if N_PLUS_ONE:
             for o in orders:
                 cur.execute("SELECT sku, qty, price FROM order_items WHERE order_id = %s", (o["id"],))
