@@ -1,0 +1,42 @@
+groups:
+  - name: trace-hunter-symptoms
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum by (service_name) (rate(http_server_duration_milliseconds_count{http_status_code=~"5.."}[2m]))
+            / sum by (service_name) (rate(http_server_duration_milliseconds_count[2m])) > 0.05
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.service_name }} error rate above 5%"
+          runbook: "runbooks/high-error-rate.md"
+
+      - alert: HighLatencyP99
+        expr: |
+          histogram_quantile(0.99, sum by (le, service_name)
+            (rate(http_server_duration_milliseconds_bucket[2m]))) > 1000
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.service_name }} p99 latency above 1s"
+          runbook: "runbooks/high-latency.md"
+
+      - alert: DbPoolSaturated
+        expr: max(db_pool_in_use) / max(db_pool_size) > 0.8
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "DB connection pool above 80% for 5 minutes"
+          runbook: "runbooks/db-pool.md"
+
+      - alert: SeriesGrowthSpike
+        expr: delta(prometheus_tsdb_head_series[10m]) > 2000
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Prometheus head series grew by more than 2000 in 10 minutes"
+          runbook: "runbooks/cardinality.md"

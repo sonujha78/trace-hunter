@@ -88,6 +88,7 @@ services:
       - --enable-feature=exemplar-storage
     volumes:
       - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/rules:/etc/prometheus/rules:ro
     ports:
       - "9090:9090"
 
@@ -114,3 +115,11 @@ services:
       - "8474:8474"
     depends_on:
       - payments
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ../alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9094:9093"

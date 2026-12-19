@@ -17,6 +17,23 @@ processors:
         statements:
           - delete_key(attributes, "user_id")
 
+  tail_sampling:
+    decision_wait: 5s
+    num_traces: 10000
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: keep-slow
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: sample-the-rest
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 5
+
 exporters:
   otlp/tempo:
     endpoint: tempo:4317
@@ -34,7 +51,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, tail_sampling, batch]
       exporters: [otlp/tempo]
     logs:
       receivers: [otlp]
