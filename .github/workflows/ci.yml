@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit
+      - run: pre-commit run --all-files
+
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose -f deploy/compose/docker-compose.yml config -q
+      - name: Validate Prometheus alert rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/deploy/prometheus:/p:ro" prom/prometheus:v3.0.1 \
+            check rules /p/rules/alerts.yml
+      - name: Validate OpenTelemetry Collector config
+        run: |
+          docker run --rm -v "$PWD/deploy/otel/collector.yaml:/c.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.116.1 validate --config=/c.yaml
+
+  scan:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [gateway, orders, payments]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t trace-hunter-${{ matrix.service }}:ci services/${{ matrix.service }}
+      - name: Trivy scan (report HIGH and CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: trace-hunter-${{ matrix.service }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+  smoke:
+    runs-on: ubuntu-latest
+    needs: [validate]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start stack
+        run: docker compose -f deploy/compose/docker-compose.yml up -d --build
+      - name: Wait and create an order
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" localhost:8080/healthz || true)
+            [ "$code" = "200" ] && break
+            sleep 3
+          done
+          sleep 10
+          curl -sf -X POST "localhost:8080/api/orders?customer_id=1&amount=10" | grep '"status":"paid"'
+          curl -sf "localhost:8080/api/orders?limit=3" > /dev/null
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --tail 100
+      - name: Stop stack
+        if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml down -v
