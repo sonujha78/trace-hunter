@@ -15,6 +15,7 @@ services:
       <<: *otel-env
       OTEL_SERVICE_NAME: gateway
       ORDERS_URL: http://orders:8000
+      HIGH_CARDINALITY: "${HIGH_CARDINALITY:-false}"
     ports:
       - "8080:8000"
     depends_on:

@@ -3,6 +3,7 @@ import os
 
 import requests
 from fastapi import FastAPI, HTTPException
+from opentelemetry import metrics
 
 app = FastAPI(title="gateway")
 log = logging.getLogger("gateway")
@@ -10,6 +11,8 @@ logging.getLogger().setLevel(logging.INFO)
 
 ORDERS_URL = os.getenv("ORDERS_URL", "http://orders:8000")
 UPSTREAM_TIMEOUT_S = float(os.getenv("UPSTREAM_TIMEOUT_S", "5"))
+HIGH_CARDINALITY = os.getenv("HIGH_CARDINALITY", "false").lower() == "true"
+user_requests = metrics.get_meter("gateway").create_counter("user_requests")
 
 
 def forward(method: str, path: str, **kwargs):
@@ -29,7 +32,11 @@ def healthz():
 
 
 @app.get("/api/orders")
-def list_orders(limit: int = 50):
+def list_orders(limit: int = 50, user_id: str = ""):
+    attrs = {"route": "list_orders"}
+    if HIGH_CARDINALITY and user_id:
+        attrs["user_id"] = user_id
+    user_requests.add(1, attrs)
     return forward("GET", "/orders", params={"limit": limit})
 
 

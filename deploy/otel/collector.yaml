@@ -11,6 +11,11 @@ processors:
     check_interval: 1s
     limit_mib: 400
   batch: {}
+  transform/drop_high_cardinality:
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_key(attributes, "user_id")
 
 exporters:
   otlp/tempo:
@@ -37,5 +42,5 @@ service:
       exporters: [otlphttp/loki]
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform/drop_high_cardinality, batch]
       exporters: [prometheus]
